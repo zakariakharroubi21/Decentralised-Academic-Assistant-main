@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Academic Assistant — Student</title>
+  <link rel="stylesheet" href="css/style.css"/>
+</head>
+<body>
+
+<!-- Navbar -->
+<nav class="navbar">
+  <h1>🎓 Academic Assistant</h1>
+  <div class="wallet-info" id="walletInfo" style="display:none">
+    <span id="walletAddr"></span>
+    <span class="badge" id="roleBadge"></span>
+    <span id="groupLabel"></span>
+  </div>
+</nav>
+
+<!-- Connect screen -->
+<div class="connect-screen" id="connectScreen">
+  <h2>👋 Welcome, Student</h2>
+  <p>Connect your MetaMask wallet to access announcements and chat with the AI assistant.</p>
+  <button class="connect-btn" onclick="init()">🦊 Connect MetaMask</button>
+</div>
+
+<!-- Main app -->
+<div class="container" id="appScreen" style="display:none">
+  <div class="grid-2">
+
+    <!-- Chat panel -->
+    <div class="card">
+      <h2>💬 AI Assistant</h2>
+      <div class="chat-box" id="chatBox">
+        <div class="message ai">
+          Hi! I'm your academic assistant. Ask me anything about your course — exams, homework, schedules, or documents.
+        </div>
+      </div>
+      <div class="chat-input-row">
+        <input type="text" id="chatInput" placeholder="Ask a question..." onkeydown="handleKey(event)"/>
+        <button class="btn-primary" id="sendBtn" onclick="sendMessage()">Send</button>
+      </div>
+    </div>
+
+    <!-- Announcements feed -->
+    <div class="card">
+      <h2>📢 Announcements</h2>
+      <button class="btn-outline btn-full" onclick="loadAnnouncements()" id="refreshBtn">🔄 Load Announcements</button>
+      <div id="announcementsList" style="margin-top:1rem"></div>
+    </div>
+
+  </div>
+
+<!-- Documents + Verifier -->
+<div class="grid-2">
+
+  <!-- Registered Documents -->
+  <div class="card">
+    <h2>📄 Course Documents</h2>
+    <button class="btn-outline btn-full" onclick="loadDocuments()" id="loadDocsBtn">🔄 Load Documents</button>
+    <div id="documentsList" style="margin-top:1rem"></div>
+  </div>
+
+  <!-- Verify Document -->
+  <div class="card">
+    <h2>🔍 Verify Document</h2>
+    <p style="font-size:0.85rem; color:var(--text-light); margin-bottom:1rem">
+      Upload a document to verify it hasn't been tampered with.
+    </p>
+    <label>Document ID</label>
+    <input type="number" id="verifyDocId" placeholder="e.g. 3"/>
+    <label>Upload the file to verify</label>
+    <input type="file" id="verifyFile"/>
+    <button class="btn-primary btn-full" onclick="verifyDoc()">Verify</button>
+    <div class="status" id="verifyStatus"></div>
+  </div>
+
+</div>
+
+<script type="module">
+  import {
+    connectWallet, getWallet,
+    getAnnouncements, sendChat,
+    acknowledgeOnChain, checkAcknowledged,
+    verifyDocument,
+    shortenAddress, formatDate, getCategoryTag
+  } from "./js/api.js";
+
+  // Make functions available globally for onclick handlers
+  window.init             = init;
+  window.sendMessage      = sendMessage;
+  window.handleKey        = handleKey;
+  window.loadAnnouncements = loadAnnouncements;
+  window.verifyDoc        = verifyDoc;
+  window.acknowledge      = acknowledge;
+  window.loadDocuments = loadDocuments;
+
+  async function init() {
+    const address = await connectWallet();
+    if (!address) return;
+
+    document.getElementById("connectScreen").style.display = "none";
+    document.getElementById("appScreen").style.display     = "block";
+    document.getElementById("walletInfo").style.display    = "flex";
+    document.getElementById("walletAddr").textContent      = shortenAddress(address);
+
+    // Load announcements automatically
+    await loadAnnouncements();
+  }
+
+  async function loadAnnouncements() {
+    const btn  = document.getElementById("refreshBtn");
+    const list = document.getElementById("announcementsList");
+    btn.textContent = "Loading...";
+    btn.disabled    = true;
+
+    try {
+      const data = await getAnnouncements();
+
+      if (!Array.isArray(data) || data.length === 0) {
+        list.innerHTML = `<p style="color:var(--text-light); font-size:0.85rem">No announcements yet.</p>`;
+        return;
+      }
+
+      list.innerHTML = "";
+      for (const ann of data.reverse()) {
+        const checked = await checkAcknowledged(ann.id);
+        const acked   = checked.acknowledged;
+
+        const div = document.createElement("div");
+        div.className = "announcement-item";
+        div.innerHTML = `
+          <div class="meta">
+            <span class="tag ${getCategoryTag(ann.category)}">${ann.category}</span>
+            <span class="tag" style="background:#f1f5f9;color:#475569">👥 ${ann.targetGroup}</span>
+          </div>
+          <div class="content">${ann.content || "(content not available)"}</div>
+          <div class="footer">
+            <span>📅 ${ann.timestamp ? formatDate(ann.timestamp) : "Unknown date"}</span>
+            ${acked
+              ? `<span style="color:var(--success)">✅ Acknowledged</span>`
+              : `<button class="btn-success" onclick="acknowledge(${ann.id}, this)">✅ I've read this</button>`
+            }
+          </div>
+        `;
+        list.appendChild(div);
+      }
+    } catch (err) {
+      list.innerHTML = `<p style="color:var(--danger)">Error: ${err.message}</p>`;
+    } finally {
+      btn.textContent = "🔄 Load Announcements";
+      btn.disabled    = false;
+    }
+  }
+
+  async function acknowledge(id, btn) {
+    btn.textContent = "Signing...";
+    btn.disabled    = true;
+
+    try {
+      const txHash = await acknowledgeOnChain(id);
+      btn.outerHTML = `<span style="color:var(--success)">✅ Acknowledged (tx: ${txHash.slice(0,10)}...)</span>`;
+    } catch (err) {
+      btn.textContent = "✅ I've read this";
+      btn.disabled    = false;
+      alert("Error: " + err.message);
+    }
+  }
+
+  async function sendMessage() {
+    const input  = document.getElementById("chatInput");
+    const sendBtn = document.getElementById("sendBtn");
+    const chatBox = document.getElementById("chatBox");
+    const question = input.value.trim();
+    if (!question) return;
+
+    // Show user message
+    appendMessage(question, "user");
+    input.value     = "";
+    sendBtn.disabled = true;
+    sendBtn.innerHTML = `<span class="loader"></span>`;
+
+    // Show typing indicator
+    const typingId = "typing-" + Date.now();
+    appendMessage("Thinking...", "ai", typingId);
+
+    try {
+      const data = await sendChat(question);
+
+      // Remove typing indicator
+      document.getElementById(typingId)?.remove();
+
+      const sourceText = data.sources?.length
+        ? `<div class="source">📎 Sources: ${data.sources.join(", ")}</div>`
+        : "";
+
+      appendMessage(data.answer + sourceText, "ai");
+    } catch (err) {
+      document.getElementById(typingId)?.remove();
+      appendMessage("Sorry, I encountered an error. Please try again.", "ai");
+    } finally {
+      sendBtn.disabled  = false;
+      sendBtn.textContent = "Send";
+    }
+  }
+
+  function appendMessage(content, role, id = null) {
+    const chatBox = document.getElementById("chatBox");
+    const div     = document.createElement("div");
+    div.className = `message ${role}`;
+    div.innerHTML = content;
+    if (id) div.id = id;
+    chatBox.appendChild(div);
+    chatBox.scrollTop = chatBox.scrollHeight;
+  }
+
+  function handleKey(e) {
+    if (e.key === "Enter") sendMessage();
+  }
+
+  async function verifyDoc() {
+    const id     = document.getElementById("verifyDocId").value;
+    const file   = document.getElementById("verifyFile").files[0];
+    const status = document.getElementById("verifyStatus");
+
+    if (!id || !file) {
+      status.className   = "status error";
+      status.textContent = "Please provide both a document ID and a file.";
+      return;
+    }
+
+    status.className   = "status info";
+    status.textContent = "Verifying...";
+
+    try {
+      const result = await verifyDocument(file, id);
+      if (result.isValid) {
+        status.className   = "status success";
+        status.textContent = `✅ Document is authentic! Hash matches on-chain record.`;
+      } else {
+        status.className   = "status error";
+        status.textContent = `❌ Document has been tampered with! Hash does not match.`;
+      }
+    } catch (err) {
+      status.className   = "status error";
+      status.textContent = `Error: ${err.message}`;
+    }
+  }
+
+  async function loadDocuments() {
+  const btn  = document.getElementById("loadDocsBtn");
+  const list = document.getElementById("documentsList");
+  btn.textContent = "Loading...";
+  btn.disabled    = true;
+
+  try {
+    const res  = await fetch("http://localhost:3001/api/documents");
+    const docs = await res.json();
+
+    if (!docs || docs.length === 0) {
+      list.innerHTML = `<p style="color:var(--text-light);font-size:0.85rem">No documents yet.</p>`;
+      return;
+    }
+
+    list.innerHTML = "";
+    for (const doc of docs.reverse()) {
+      const div = document.createElement("div");
+      div.className = "announcement-item";
+      div.innerHTML = `
+        <div class="meta">
+          <span class="tag tag-general">📄 ID: ${doc.id}</span>
+          <span class="tag" style="background:#f1f5f9;color:#475569">👥 ${doc.targetGroup}</span>
+        </div>
+        <div class="content"><strong>${doc.fileName}</strong></div>
+        <div class="footer">
+          <span>📅 ${formatDate(doc.timestamp)}</span>
+          <button class="btn-outline" style="font-size:0.75rem;padding:0.3rem 0.75rem"
+            onclick="document.getElementById('verifyDocId').value='${doc.id}'">
+            Use this ID
+          </button>
+        </div>
+      `;
+      list.appendChild(div);
+    }
+  } catch (err) {
+    list.innerHTML = `<p style="color:var(--danger)">Error: ${err.message}</p>`;
+  } finally {
+    btn.textContent = "🔄 Load Documents";
+    btn.disabled    = false;
+  }
+  }
+</script>
+
+</body>
+</html>

@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Academic Assistant — Professor</title>
+  <link rel="stylesheet" href="css/style.css"/>
+</head>
+<body>
+
+<nav class="navbar">
+  <h1>👨‍🏫 Professor Dashboard</h1>
+  <div class="wallet-info" id="walletInfo" style="display:none">
+    <span id="walletAddr"></span>
+    <span class="badge badge-professor">PROFESSOR</span>
+  </div>
+</nav>
+
+<!-- Connect screen -->
+<div class="connect-screen" id="connectScreen">
+  <h2>👨‍🏫 Professor Dashboard</h2>
+  <p>Connect your MetaMask wallet to publish announcements and manage course documents.</p>
+  <button class="connect-btn" onclick="init()">🦊 Connect MetaMask</button>
+</div>
+
+<!-- Main app -->
+<div class="container" id="appScreen" style="display:none">
+  <div class="grid-2">
+
+    <!-- Publish announcement -->
+    <div class="card">
+      <h2>📝 Publish Announcement</h2>
+      <label>Content</label>
+      <textarea id="annContent" placeholder="e.g. The exam for Module 7 is on June 20th at 9am in room B204"></textarea>
+      <label>Category</label>
+      <select id="annCategory">
+        <option value="exam">Exam</option>
+        <option value="homework">Homework</option>
+        <option value="schedule">Schedule</option>
+        <option value="general">General</option>
+      </select>
+      <label>Target Group</label>
+      <select id="annGroup">
+        <option value="all">All Groups</option>
+        <option value="MF1">MF1</option>
+        <option value="MF2">MF2</option>
+      </select>
+      <button class="btn-primary btn-full" id="publishBtn" onclick="publishAnn()">
+        ⛓️ Publish on Blockchain
+      </button>
+      <div class="status" id="publishStatus"></div>
+    </div>
+
+    <!-- Upload document -->
+    <div class="card">
+      <h2>📄 Upload Document</h2>
+      <label>Select File (PDF, DOCX, etc.)</label>
+      <input type="file" id="docFile"/>
+      <label>Target Group</label>
+      <select id="docGroup">
+        <option value="all">All Groups</option>
+        <option value="MF1">MF1</option>
+        <option value="MF2">MF2</option>
+      </select>
+      <button class="btn-primary btn-full" id="uploadBtn" onclick="uploadDoc()">
+        ⛓️ Register Hash on Blockchain
+      </button>
+      <div class="status" id="uploadStatus"></div>
+    </div>
+
+  </div>
+
+  <!-- Announcements + acknowledgment tracker -->
+  <div class="card">
+    <h2>📢 Published Announcements & Acknowledgment Tracker</h2>
+    <button class="btn-outline" onclick="loadAnnouncements()" style="margin-bottom:1rem">
+      🔄 Refresh
+    </button>
+    <div id="announcementsList"></div>
+  </div>
+
+</div>
+
+<script type="module">
+  import {
+    connectWallet, getWallet,
+    getAnnouncements, publishAnnouncement,
+    uploadDocument, getAcknowledgers,
+    shortenAddress, formatDate, getCategoryTag
+  } from "./js/api.js";
+
+  window.init              = init;
+  window.publishAnn        = publishAnn;
+  window.uploadDoc         = uploadDoc;
+  window.loadAnnouncements = loadAnnouncements;
+  window.loadAcknowledgers = loadAcknowledgers;
+
+  async function init() {
+    const address = await connectWallet();
+    if (!address) return;
+
+    document.getElementById("connectScreen").style.display = "none";
+    document.getElementById("appScreen").style.display     = "block";
+    document.getElementById("walletInfo").style.display    = "flex";
+    document.getElementById("walletAddr").textContent      = shortenAddress(address);
+
+    await loadAnnouncements();
+  }
+
+  async function publishAnn() {
+    const content     = document.getElementById("annContent").value.trim();
+    const category    = document.getElementById("annCategory").value;
+    const targetGroup = document.getElementById("annGroup").value;
+    const btn         = document.getElementById("publishBtn");
+    const status      = document.getElementById("publishStatus");
+
+    if (!content) {
+      status.className   = "status error";
+      status.textContent = "Please enter announcement content.";
+      return;
+    }
+
+    btn.disabled    = true;
+    btn.textContent = "Publishing... (30s)";
+    status.className   = "status info";
+    status.textContent = "Sending transaction to Sepolia blockchain...";
+
+    try {
+      const result = await publishAnnouncement(content, category, targetGroup);
+      if (result.error) throw new Error(result.error);
+
+      status.className   = "status success";
+      status.textContent = `✅ Published! ID: ${result.id} | TX: ${result.txHash?.slice(0,20)}...`;
+      document.getElementById("annContent").value = "";
+      await loadAnnouncements();
+    } catch (err) {
+      status.className   = "status error";
+      status.textContent = `❌ Error: ${err.message}`;
+    } finally {
+      btn.disabled    = false;
+      btn.textContent = "⛓️ Publish on Blockchain";
+    }
+  }
+
+  async function uploadDoc() {
+    const file        = document.getElementById("docFile").files[0];
+    const targetGroup = document.getElementById("docGroup").value;
+    const btn         = document.getElementById("uploadBtn");
+    const status      = document.getElementById("uploadStatus");
+
+    if (!file) {
+      status.className   = "status error";
+      status.textContent = "Please select a file.";
+      return;
+    }
+
+    btn.disabled    = true;
+    btn.textContent = "Uploading... (30s)";
+    status.className   = "status info";
+    status.textContent = "Computing SHA-256 hash and registering on blockchain...";
+
+    try {
+      const result = await uploadDocument(file, targetGroup);
+      if (result.error) throw new Error(result.error);
+
+      status.className   = "status success";
+      status.textContent = `✅ Registered! File: ${result.fileName} | Hash: ${result.fileHash?.slice(0,20)}...`;
+    } catch (err) {
+      status.className   = "status error";
+      status.textContent = `❌ Error: ${err.message}`;
+    } finally {
+      btn.disabled    = false;
+      btn.textContent = "⛓️ Register Hash on Blockchain";
+    }
+  }
+
+  async function loadAnnouncements() {
+    const list = document.getElementById("announcementsList");
+    list.innerHTML = `<p style="color:var(--text-light)">Loading...</p>`;
+
+    try {
+      const data = await getAnnouncements();
+
+      if (!Array.isArray(data) || data.length === 0) {
+        list.innerHTML = `<p style="color:var(--text-light); font-size:0.85rem">No announcements yet.</p>`;
+        return;
+      }
+
+      list.innerHTML = "";
+      for (const ann of data.reverse()) {
+        const div = document.createElement("div");
+        div.className = "announcement-item";
+        div.id        = `ann-${ann.id}`;
+        div.innerHTML = `
+          <div class="meta">
+            <span class="tag ${getCategoryTag(ann.category)}">${ann.category}</span>
+            <span class="tag" style="background:#f1f5f9;color:#475569">👥 ${ann.targetGroup}</span>
+            <span style="font-size:0.75rem;color:var(--text-light)">ID: ${ann.id}</span>
+          </div>
+          <div class="content">${ann.content || "(content not cached)"}</div>
+          <div class="footer">
+            <span>📅 ${ann.timestamp ? formatDate(ann.timestamp) : "Unknown"}</span>
+            <span style="font-size:0.75rem;color:var(--text-light)">
+              🔗 <a href="https://sepolia.etherscan.io/address/0xB27df0f2d462C7574940cC8fFeBCa5A9Dd235398" target="_blank">View on Etherscan</a>
+            </span>
+          </div>
+          <div style="margin-top:0.75rem">
+            <button class="btn-outline" style="font-size:0.75rem;padding:0.3rem 0.75rem"
+              onclick="loadAcknowledgers(${ann.id})">
+              👁️ Check who acknowledged
+            </button>
+            <div id="ack-${ann.id}" style="margin-top:0.5rem;font-size:0.8rem;color:var(--text-light)"></div>
+          </div>
+        `;
+        list.appendChild(div);
+      }
+    } catch (err) {
+      list.innerHTML = `<p style="color:var(--danger)">Error: ${err.message}</p>`;
+    }
+  }
+
+  async function loadAcknowledgers(id) {
+    const div = document.getElementById(`ack-${id}`);
+    div.textContent = "Loading...";
+
+    try {
+      const result = await getAcknowledgers(id);
+      if (!result.acknowledgers || result.acknowledgers.length === 0) {
+        div.textContent = "No acknowledgments yet.";
+        return;
+      }
+      div.innerHTML = `
+        <strong>✅ ${result.acknowledgers.length} student(s) acknowledged:</strong><br>
+        ${result.acknowledgers.map(a => `<code>${shortenAddress(a)}</code>`).join(", ")}
+      `;
+    } catch (err) {
+      div.textContent = "Error loading acknowledgers.";
+    }
+  }
+</script>
+
+</body>
+</html>
